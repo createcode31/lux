@@ -1,5 +1,5 @@
 set -eu
-node --test bilibili.test.js
+node --test *.test.js
 fixture=$(mktemp -d)
 ffmpeg -loglevel error -f lavfi -i color=size=160x90:duration=4 -g 25 -f hls -hls_time 1 "$fixture/sample.m3u8"
 ffmpeg -loglevel error -i "$fixture/sample.m3u8" -c copy "$fixture/video.mp4"

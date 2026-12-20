@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lux · 影库",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "解析当前页的音视频，保存到本地影库，随时播放或导出。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3qOhb7fSsk/APGbu/NI30tH8vrMrSV0118D25za1/QlQYH0MygSk6BO+gCzYSKDp/vUYb7HoTD2bCip3x3nDoeswyw2yr4Pta56On+QVzTfCFIrwLDFZQ2Kf8EBFhEAXgSluJO1cQwkTlyXFCP6E4dEllk0sVsz6OxHM032AT8nZBrQRDxknYFQOw2b3nUGM3TVE3DKZEKzN3mhXCKR5T3omgv6i/wKmMjp9fgtdRVjUYpIjRPPNyU8wkz/ur95pyYuxUg5JGQvDIXSew2osdSVsLyXhdxK1BC1qSb9zMKQrd+B15yMuXmnOMSO/3qXj5zW/8CQylvjUUOQlsaKTlQIDAQAB",
   "permissions": [

@@ -24,6 +24,15 @@
         可直接按 Ctrl + V 粘贴网址。单个来源自动下载，多个来源可选画质。
       </p>
       <div id="choices"></div>
+      <div id="transfer" hidden>
+        <div class="meter-label">
+          <strong id="stage"></strong><span id="percent"></span>
+        </div>
+        <progress max="1" aria-labelledby="stage"></progress>
+        <div class="meter-label">
+          <small id="bytes"></small><small>请保持此页打开</small>
+        </div>
+      </div>
       <p id="progress" role="status"></p>
       <section hidden>
         <video controls playsinline></video>

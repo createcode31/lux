@@ -1,3 +1,4 @@
+import { youtubeId, youtube } from "./youtube.js";
 import { variants } from "./media.js";
 import { bilibili, videoId } from "./bilibili.js";
 
@@ -61,6 +62,18 @@ async function resolve(url, title, tabId, add) {
     u = new URL(r.url);
     url = u.href;
   }
+  const yt = youtubeId(url);
+  let youtubeError;
+  if (yt) {
+    try {
+      const entries = await youtube(yt, tabId);
+      for (const entry of entries) add(entry);
+      return;
+    } catch (e) {
+      youtubeError = e;
+      url = "https://www.youtube.com/watch?v=" + yt;
+    }
+  }
   const video = videoId(url);
   if (video) {
     if (tabId == null) {
@@ -91,7 +104,7 @@ async function resolve(url, title, tabId, add) {
     return;
   }
   const tasks = [];
-  if (tabId != null) {
+  if (tabId != null && !yt) {
     const frames = await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
       func: scanFrame,
@@ -106,14 +119,19 @@ async function resolve(url, title, tabId, add) {
       );
     }
   }
+  let found = false;
   for (const item of await extract(url)) {
     if (!/^(audio|video)/.test(item.type)) continue;
     for (const stream of Object.values(item.streams || {})) {
       const urls = (stream.parts || []).map((p) => p.url);
+      if (!urls.length || !urls.every(http)) continue;
+      found = true;
       add({
         title: item.title || title || u.hostname,
         urls,
         mux: stream.NeedMux,
+        container:
+          yt && ["mp4", "webm"].includes(stream.ext) ? stream.ext : undefined,
         hls: /\.m3u8(\?|$)/i.test(urls[0]),
         label: [item.site, stream.quality, stream.ext]
           .filter(Boolean)
@@ -121,6 +139,7 @@ async function resolve(url, title, tabId, add) {
       });
     }
   }
+  if (!found && youtubeError) throw youtubeError;
   await Promise.all(tasks);
 }
 

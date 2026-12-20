@@ -1,0 +1,304 @@
+import { variants } from "./media.js";
+
+// Keep the video ID independent of playlist, time and sharing parameters.
+export function youtubeId(url) {
+  const { hostname, pathname, searchParams } = new URL(url);
+  let id;
+  if (hostname === "youtu.be") id = pathname.split("/")[1];
+  else if (/(^|\.)youtube(?:-nocookie)?\.com$/.test(hostname)) {
+    id =
+      pathname === "/watch"
+        ? searchParams.get("v")
+        : pathname.match(/^\/(?:shorts|embed|live|v)\/([^/]+)/)?.[1];
+  }
+  return /^[\w-]{11}$/.test(id || "") ? id : null;
+}
+
+// Runs in MAIN. On a YouTube SPA navigation the initial response can still
+// belong to the previous video. Return only playback metadata for this ID.
+export function readYouTube(id) {
+  const player =
+    document.querySelector(
+      "ytd-reel-video-renderer[is-active] .html5-video-player",
+    ) || document.querySelector("#movie_player, #shorts-player");
+  const watch = document.querySelector("ytd-watch-flexy");
+  const candidates = [
+    () => player?.getPlayerResponse?.(),
+    () => watch?.playerData,
+    () => window.ytInitialPlayerResponse,
+  ];
+  let response;
+  for (const read of candidates) {
+    try {
+      const r = read();
+      if (r?.videoDetails?.videoId === id) {
+        response = r;
+        if (r.streamingData) break;
+      }
+    } catch {
+      /* Player may be between two videos. */
+    }
+  }
+  if (!response) return null;
+  const { videoDetails, streamingData, playabilityStatus } = response;
+  const resources = performance
+    .getEntriesByType("resource")
+    .filter((e) => e.name.includes("/videoplayback?"))
+    .slice(-100)
+    .map((e) => e.name);
+  const currentSrc = player?.querySelector("video")?.currentSrc;
+
+  return {
+    videoDetails: {
+      videoId: id,
+      title: videoDetails.title,
+      isLive: videoDetails.isLive,
+    },
+    playabilityStatus: {
+      status: playabilityStatus?.status,
+      reason: playabilityStatus?.reason,
+    },
+    streamingData,
+    currentSrc,
+    resources,
+  };
+}
+
+// Parse the JSON assignment in a pasted watch page without executing page JS.
+export function initialResponse(html) {
+  const match =
+    /(?:\bytInitialPlayerResponse|window\["ytInitialPlayerResponse"\])\s*=\s*\{/.exec(
+      html,
+    );
+  if (!match) return null;
+  const start = match.index + match[0].length - 1;
+  let depth = 0,
+    quoted = false;
+  for (let i = start; i < html.length; i++) {
+    const c = html[i];
+    if (quoted && c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (c === "{") depth++;
+    if (c === "}" && --depth === 0) return JSON.parse(html.slice(start, i + 1));
+  }
+  return null;
+}
+
+function mediaURL(value) {
+  if (!value) return;
+  try {
+    const u = new URL(value);
+    if (
+      u.protocol !== "https:" ||
+      u.username ||
+      u.password ||
+      !/(^|\.)googlevideo\.com$/.test(u.hostname)
+    )
+      return;
+    if (
+      u.pathname !== "/videoplayback" ||
+      u.searchParams.has("sq") ||
+      u.searchParams.has("sabr")
+    )
+      return;
+    const expiry = Number(u.searchParams.get("expire"));
+    if (expiry && expiry * 1000 <= Date.now()) return;
+    return u;
+  } catch {
+    return;
+  }
+}
+
+// A resource timeline can include ads and previous videos. Match both the
+// format and byte length; don't treat an arbitrary segment as a complete file.
+function observedURL(format, resources) {
+  if (!Number(format.contentLength) || !format.itag) return;
+  for (const u of resources) {
+    const q = u.searchParams;
+    if (
+      q.get("itag") !== String(format.itag) ||
+      q.get("clen") !== String(format.contentLength)
+    )
+      continue;
+    if (q.get("mime") !== format.mimeType.split(";")[0]) continue;
+    return u;
+  }
+}
+function source(format, resources) {
+  if (
+    format.drmFamilies?.length ||
+    format.licenseInfos?.length ||
+    !format.mimeType
+  )
+    return;
+  const direct = mediaURL(format.url);
+  const u = observedURL(format, resources) || direct;
+  if (!u) return;
+  // Retain the original encoding of the player URL and request the full
+  // representation instead of one buffered playback range.
+  if (u.searchParams.has("range")) {
+    if (u.searchParams.get("sparams")?.split(",").includes("range")) return;
+    u.search = u.search
+      .slice(1)
+      .split("&")
+      .filter((p) => !p.startsWith("range="))
+      .join("&");
+  }
+  const type = format.mimeType.split(";")[0];
+  if (!/^(video|audio)\/(mp4|webm)$/.test(type)) return;
+  return {
+    ...format,
+    url: u.href,
+    backups:
+      direct && direct.href !== u.href && !direct.searchParams.has("range")
+        ? [direct.href]
+        : [],
+    ext: type.split("/")[1],
+    size: Number(format.contentLength || u.searchParams.get("clen")) || 0,
+  };
+}
+function codec(f) {
+  if (/avc1/i.test(f.mimeType)) return "H.264";
+  if (/av01/i.test(f.mimeType)) return "AV1";
+  if (/vp0?9/i.test(f.mimeType)) return "VP9";
+  return f.ext.toUpperCase();
+}
+
+export function youtubeTracks(response, id) {
+  if (response?.videoDetails?.videoId !== id || response.videoDetails.isLive)
+    return [];
+  const data = response.streamingData;
+  if (!data || data.licenseInfos?.length) return [];
+  const current = mediaURL(response.currentSrc);
+  const resources = (response.resources || [])
+    .map(mediaURL)
+    .filter(Boolean)
+    .reverse();
+  const get = (items) =>
+    (items || []).map((f) => source(f, resources)).filter(Boolean);
+  const adaptive = get(data.adaptiveFormats);
+  const audio = adaptive
+    .filter((f) => f.mimeType.startsWith("audio/"))
+    .sort(
+      (a, b) =>
+        Number(!!b.audioTrack?.audioIsDefault) -
+          Number(!!a.audioTrack?.audioIsDefault) || b.bitrate - a.bitrate,
+    );
+  const choices = [];
+  function add(video, sound) {
+    const files = sound ? [video, sound] : [video];
+    const quality =
+      video.qualityLabel || (video.height ? video.height + "p" : video.quality);
+    choices.push({
+      title: response.videoDetails.title || id,
+      label: [
+        "YouTube",
+        quality,
+        codec(video),
+        video.ext.toUpperCase(),
+        sound ? "音视频合并" : "音视频",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      urls: files.map((f) => f.url),
+      sizes: files.map((f) => f.size),
+      backups: files.map((f) => f.backups),
+      mux: !!sound,
+      container: video.ext,
+    });
+  }
+  // HTML5 progressive playback can provide the complete file even when
+  // the response lists the format but omits its URL and size.
+  for (const format of data.formats || []) {
+    const active =
+      current &&
+      String(format.itag) === current.searchParams.get("itag") &&
+      !current.searchParams.has("range");
+    const f = source(
+      active ? { ...format, url: current.href } : format,
+      resources,
+    );
+    if (f?.mimeType.startsWith("video/")) add(f);
+  }
+  for (const f of adaptive) {
+    if (!f.mimeType.startsWith("video/")) continue;
+    const sound = audio.find((a) => a.ext === f.ext);
+    if (sound) add(f, sound);
+  }
+  return choices;
+}
+
+export async function youtube(id, tabId) {
+  if (tabId == null) {
+    const tabs = await chrome.tabs.query({
+      url: [
+        "*://*.youtube.com/*",
+        "*://*.youtube-nocookie.com/*",
+        "*://youtu.be/*",
+      ],
+    });
+    tabId = tabs.find((t) => t.url && youtubeId(t.url) === id)?.id;
+  }
+  let response;
+  if (tabId != null) {
+    const frames = await chrome.scripting
+      .executeScript({
+        target: { tabId },
+        world: "MAIN",
+        func: readYouTube,
+        args: [id],
+      })
+      .catch(() => []);
+    response = frames[0]?.result;
+    const choices = youtubeTracks(response, id);
+    if (choices.length) return choices;
+  }
+  if (
+    !response?.streamingData?.hlsManifestUrl &&
+    !response?.videoDetails?.isLive
+  ) {
+    const r = await fetch("https://www.youtube.com/watch?v=" + id, {
+      credentials: "include",
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!r.ok) throw Error("YouTube 播放页返回 HTTP " + r.status);
+    const initial = initialResponse(await r.text());
+    if (initial?.videoDetails?.videoId === id) {
+      response = {
+        ...initial,
+        resources: response?.resources,
+        currentSrc: response?.currentSrc,
+      };
+    } else if (!response) response = initial;
+  }
+  const choices = youtubeTracks(response, id);
+  if (choices.length) return choices;
+  if (response?.videoDetails?.isLive) throw Error("暂不支持 YouTube 直播");
+  const manifest = response?.streamingData?.hlsManifestUrl;
+  if (
+    manifest &&
+    response.videoDetails?.videoId === id &&
+    !response.streamingData.licenseInfos?.length
+  ) {
+    const u = new URL(manifest);
+    if (u.protocol === "https:" && /(^|\.)googlevideo\.com$/.test(u.hostname)) {
+      const playlists = await variants(u.href);
+      return playlists.map(({ url, label, audio }) => ({
+        title: response.videoDetails.title || id,
+        urls: [url],
+        label: "YouTube · " + label,
+        hls: true,
+        audio,
+      }));
+    }
+  }
+  if (response?.playabilityStatus?.reason)
+    throw Error("YouTube · " + response.playabilityStatus.reason);
+  if (response?.streamingData?.serverAbrStreamingUrl)
+    throw Error("YouTube 仅提供 SABR 分段播放，未找到可用的完整媒体地址");
+  throw Error("YouTube 未提供可直接下载的音视频地址，请播放正片后重试");
+}

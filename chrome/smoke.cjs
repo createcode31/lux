@@ -123,6 +123,99 @@ const dir = process.cwd() + "/dist",
     ]).toString();
     assert.match(streams, /audio/);
     assert.match(streams, /video/);
+
+    await l.getByText("删除").click();
+    await l.locator("#list article").waitFor({ state: "detached" });
+    const ytID = "Gnbch2osEeo";
+    const ytURL = "https://www.youtube.com/watch?v=" + ytID;
+    const media = "https://fixture.googlevideo.com/videoplayback?itag=";
+    const videoFile = process.env.FIXTURE_DIR + "/video.mp4";
+    const audioFile = process.env.FIXTURE_DIR + "/audio.m4a";
+    const length = (file) => String(require("node:fs").statSync(file).size);
+    const ytInfo = {
+      videoDetails: { videoId: ytID, title: "YouTube fixture" },
+      streamingData: {
+        formats: [
+          { url: media + "18", mimeType: "video/mp4", qualityLabel: "360p" },
+        ],
+        adaptiveFormats: [
+          {
+            itag: 137,
+            url: media + "137",
+            qualityLabel: "1080p",
+            mimeType: "video/mp4",
+            contentLength: length(videoFile),
+          },
+          {
+            itag: 140,
+            url: media + "140",
+            mimeType: "audio/mp4",
+            contentLength: length(audioFile),
+          },
+        ],
+      },
+    };
+    await ctx.route(ytURL, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body:
+          '<title>YouTube fixture</title><div id="movie_player"><video src="blob:fixture"></video></div><script>document.getElementById("movie_player").getPlayerResponse=()=>(' +
+          JSON.stringify(ytInfo) +
+          ")</script>",
+      }),
+    );
+    let release;
+    const audioReady = new Promise((resolve) => {
+      release = resolve;
+    });
+    await ctx.route("https://fixture.googlevideo.com/**", async (route) => {
+      const isAudio = route.request().url() === media + "140";
+      if (isAudio) await audioReady;
+      await route.fulfill({
+        path: isAudio ? audioFile : videoFile,
+        headers: { "Access-Control-Allow-Origin": "*" },
+      });
+    });
+    await site.goto(ytURL);
+    const ytPopup = await ctx.newPage();
+    await site.bringToFront();
+    await ytPopup.goto(url + "popup.html");
+    await ytPopup.getByText(/1080p/).waitFor();
+    assert.equal(await ytPopup.locator("article").count(), 2);
+    await ytPopup.close();
+    await paste("https://youtu.be/" + ytID);
+    await l
+      .locator("#choices article")
+      .filter({ hasText: "1080p" })
+      .locator("button")
+      .click();
+    try {
+      await l.waitForFunction(() => {
+        const meter = document.querySelector("progress");
+        return meter.offsetWidth > 0 && meter.value > 0 && meter.value < 1;
+      });
+      assert.match(await l.locator("#bytes").innerText(), /KB.*KB/);
+    } finally {
+      release();
+    }
+    await l.locator("#list article").waitFor();
+    assert.match(await l.locator("#list").innerText(), /YouTube fixture/);
+    await l.locator("progress").waitFor({ state: "hidden" });
+    const [ytFile] = await Promise.all([
+      l.waitForEvent("download"),
+      l.getByText("导出").click(),
+    ]);
+    const tracks = execFileSync("ffprobe", [
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=codec_type",
+      "-of",
+      "csv=p=0",
+      await ytFile.path(),
+    ]).toString();
+    assert.match(tracks, /video/);
+    assert.match(tracks, /audio/);
   } catch (error) {
     for (const page of ctx.pages())
       console.error(

@@ -1,8 +1,9 @@
 import { Parser } from "m3u8-parser";
-export async function get(url) {
+export async function get(url, headers) {
   if (!/^https?:\/\//i.test(url)) throw Error("不支持此地址");
   const response = await fetch(url, {
     credentials: "omit",
+    headers,
     signal: AbortSignal.timeout(60000),
   });
   if (!response.ok) throw Error("HTTP " + response.status);

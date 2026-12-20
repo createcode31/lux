@@ -103,12 +103,30 @@ async function render() {
 }
 channel.onmessage = render;
 $("input[type=search]").oninput = render;
+const meter = $("progress");
+function updateProgress({ status, fraction, bytes, expected }) {
+  $("#transfer").hidden = false;
+  $("#stage").textContent = status;
+  if (Number.isFinite(fraction)) {
+    meter.value = Math.max(0, Math.min(1, fraction));
+    $("#percent").textContent = Math.floor(meter.value * 100) + "%";
+  } else {
+    meter.removeAttribute("value");
+    $("#percent").textContent = "";
+  }
+  $("#bytes").textContent =
+    bytes == null
+      ? ""
+      : (bytes ? size(bytes) : "0 KB") +
+        (expected ? " / " + size(expected) : "");
+}
 let busy = false;
 async function download(job, id = crypto.randomUUID()) {
   if (busy) throw Error("请等待当前下载完成");
   busy = true;
   $("#import button").disabled = true;
-  $("#progress").textContent = "准备下载…";
+  $("#progress").textContent = "";
+  updateProgress({ status: "准备下载…" });
   try {
     await chrome.storage.session.set({ [id]: job });
     history.replaceState(null, "", "#" + id);
@@ -118,6 +136,7 @@ async function download(job, id = crypto.randomUUID()) {
       $("#progress").textContent = "下载失败 · " + e.message + " · 可刷新重试";
     }
   } finally {
+    $("#transfer").hidden = true;
     busy = false;
     $("#import button").disabled = false;
   }
@@ -129,12 +148,12 @@ async function save(job, id) {
       worker.onerror = () => reject(Error("无法启动下载模块"));
       worker.onmessage = ({ data }) => {
         if (data.error) reject(Error(data.error));
-        else if (data.status)
-          $("#progress").textContent = data.status + "　请保持此页打开";
+        else if (data.status) updateProgress(data);
         else resolve(data);
       };
       worker.postMessage(job);
     });
+    updateProgress({ status: "写入影库…" });
     await store("put", { id, title: job.title, date: Date.now(), ...file });
     await chrome.storage.session.remove(id);
     history.replaceState(null, "", location.pathname);
