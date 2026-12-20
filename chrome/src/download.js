@@ -120,6 +120,6 @@ onmessage = async (e) => {
   try {
     postMessage(await download(e.data));
   } catch (error) {
-    postMessage({ error: error.message });
+    postMessage({ error: error.message, code: error.code });
   }
 };

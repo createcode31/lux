@@ -147,3 +147,41 @@ test("use an active progressive video only when its format matches", () => {
     [],
   );
 });
+
+test("radio links select the current video, even if the list belongs to a different one", () => {
+  assert.equal(
+    youtubeId(
+      "https://www.youtube.com/watch?v=ZtgzKBrU1GY&list=RDZtgzKBrU1GY&start_radio=1",
+    ),
+    "ZtgzKBrU1GY",
+  );
+  assert.equal(
+    youtubeId(
+      "https://www.youtube.com/watch?v=ZtgzKBrU1GY&list=RDother&index=2",
+    ),
+    "ZtgzKBrU1GY",
+  );
+});
+
+test("player metadata ignores denied and unrelated radio requests", (t) => {
+  const current = cdn + "id=current&sabr=1";
+  const blocked = cdn + "id=denied&sabr=1";
+  globalThis.window = {
+    ytInitialPlayerResponse: info,
+    ytcfg: { get: (key) => (key.endsWith("_NAME") ? "2" : "test-version") },
+  };
+  globalThis.document = { querySelector: () => null };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  t.mock.method(performance, "getEntriesByType", () => [
+    { name: current, responseStatus: 200 },
+    { name: blocked, responseStatus: 403 },
+    { name: cdn + "itag=123", responseStatus: 200 },
+  ]);
+  const response = readYouTube(id);
+  assert.deepEqual(response.completedSabr, [current]);
+  assert.deepEqual(response.resources, [cdn + "itag=123"]);
+  assert.equal(response.clientName, 2);
+});

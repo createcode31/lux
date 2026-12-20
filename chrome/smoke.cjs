@@ -274,6 +274,78 @@ const dir = process.cwd() + "/dist",
     ]);
     for (const track of probe.streams)
       assert(Math.abs(Number(track.duration) - 4) < 0.1);
+
+    // A 403 must evict the saved session job. The new watch-page lookup
+    // offers other media but never auto-downloads a replacement.
+    await l.getByText("删除").click();
+    await l.locator("#list article").waitFor({ state: "detached" });
+    const radioID = "ZtgzKBrU1GY";
+    const watch = "https://www.youtube.com/watch?v=" + radioID;
+    const radio = watch + "&list=RD" + radioID + "&start_radio=1";
+    const deniedInfo = player(radioID);
+    deniedInfo.streamingData.serverAbrStreamingUrl =
+      "https://denied.googlevideo.com/videoplayback?sabr=1&id=radio";
+    let denied = 0,
+      lookups = 0;
+    await ctx.route("https://denied.googlevideo.com/**", (route) => {
+      const headers = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST",
+        "Access-Control-Allow-Headers": "content-type",
+      };
+      if (route.request().method() === "OPTIONS")
+        return route.fulfill({ status: 204, headers });
+      denied++;
+      return route.fulfill({ status: 403, headers });
+    });
+    await ctx.route(watch, (route) => {
+      lookups++;
+      const page =
+        lookups === 1
+          ? deniedInfo
+          : {
+              ...ytInfo,
+              videoDetails: { videoId: radioID, title: "New watch source" },
+            };
+      return route.fulfill({
+        contentType: "text/html",
+        body:
+          "<script>var ytInitialPlayerResponse=" +
+          JSON.stringify(page) +
+          "</script>",
+        headers: {
+          "Access-Control-Allow-Origin": new URL(url).origin,
+          "Access-Control-Allow-Credentials": "true",
+        },
+      });
+    });
+    await paste(radio);
+    await l
+      .locator("#choices article")
+      .filter({ hasText: "720p" })
+      .locator("button")
+      .click();
+    await l.locator("#progress").filter({ hasText: "HTTP 403" }).waitFor();
+    assert.equal(new URL(l.url()).hash, "");
+    assert.equal(await l.locator("#list article").count(), 0);
+    assert.equal(denied, 1);
+    await l.getByRole("button", { name: "重新获取播放源" }).click();
+    await l.locator("#choices article").filter({ hasText: "1080p" }).waitFor();
+    assert.equal(await l.locator("#list article").count(), 0);
+    assert.equal(lookups, 2);
+    assert.equal(denied, 1);
+    await l
+      .locator("#choices article")
+      .filter({ hasText: "1080p" })
+      .locator("button")
+      .click();
+    await l
+      .locator("#list article")
+      .filter({ hasText: "New watch source" })
+      .waitFor();
+    await l.reload();
+    await l.locator("#list article").waitFor();
+    assert.equal(denied, 1);
   } catch (error) {
     for (const page of ctx.pages())
       console.error(

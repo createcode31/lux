@@ -143,6 +143,27 @@ async function resolve(url, title, tabId, add) {
   await Promise.all(tasks);
 }
 
+export function showChoice(entry, list, status, download) {
+  const row = document.createElement("article"),
+    info = document.createElement("div"),
+    button = document.createElement("button");
+  info.textContent = entry.label + " · " + new URL(entry.urls[0]).hostname;
+  button.textContent = "↓ 下载";
+  button.className = "primary";
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await download(entry);
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  row.append(info, button);
+  list.append(row);
+}
+
 export async function showSources({
   url,
   title,
@@ -156,26 +177,7 @@ export async function showSources({
   list.replaceChildren();
   status.textContent = "正在查找播放源…";
   const choices = new Map();
-  function show(entry) {
-    const row = document.createElement("article"),
-      info = document.createElement("div"),
-      button = document.createElement("button");
-    info.textContent = entry.label + " · " + new URL(entry.urls[0]).hostname;
-    button.textContent = "↓ 下载";
-    button.className = "primary";
-    button.onclick = async () => {
-      button.disabled = true;
-      try {
-        await download(entry);
-      } catch (e) {
-        status.textContent = e.message;
-      } finally {
-        button.disabled = false;
-      }
-    };
-    row.append(info, button);
-    list.append(row);
-  }
+  const show = (entry) => showChoice(entry, list, status, download);
   await resolve(url, title, tabId, (entry) => {
     const key = JSON.stringify([
       entry.urls,

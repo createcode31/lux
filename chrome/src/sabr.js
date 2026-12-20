@@ -2,13 +2,21 @@ export { buildSabrFormat } from "googlevideo/utils";
 import { SabrStream } from "googlevideo/sabr-stream";
 import { Logger } from "googlevideo/utils";
 
+function expired(url) {
+  const expiry = Number(url.searchParams.get("expire"));
+  return expiry > 0 && expiry * 1000 <= Date.now();
+}
+
+function sabrError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
 // The extension has broad host access. Restrict the SABR client (including
 // server-directed URL changes) to the HTTPS media endpoint.
 export function isStreamURL(value) {
   try {
     const url = new URL(value);
-    const expiry = Number(url.searchParams.get("expire"));
-    if (expiry && expiry * 1000 <= Date.now()) return false;
+    if (expired(url)) return false;
     return (
       url.protocol === "https:" &&
       !url.username &&
@@ -28,6 +36,7 @@ export async function downloadSabr({ urls, sabr }, report) {
   const expected = sizes.every((n) => n > 0) ? sizes[0] + sizes[1] : 0;
   const status = "YouTube · SABR 分段下载";
   let failure;
+  let requestCount = 0;
   let bytes = 0;
   let last = -Infinity;
   Logger.getInstance().setLogLevels();
@@ -35,23 +44,44 @@ export async function downloadSabr({ urls, sabr }, report) {
     ...sabr,
     serverAbrStreamingUrl: urls[0],
     async fetchFunction(url, init) {
+      // A job can sit in session storage beyond the playback URL's lifetime.
+      if (expired(new URL(url))) {
+        failure = sabrError("SABR_EXPIRED", "YouTube 分段地址已过期");
+        throw failure;
+      }
       if (!isStreamURL(url)) throw Error("无效的 YouTube 媒体地址");
+      requestCount++;
       const response = await fetch(url, {
         ...init,
         redirect: "error",
         credentials: "omit",
       });
-      if (!response.ok)
-        failure =
-          "YouTube 分段请求失败（HTTP " +
-          response.status +
-          "），请刷新播放页后重新解析";
+      if (!response.ok) {
+        if (response.status === 403) {
+          failure = expired(new URL(url))
+            ? sabrError("SABR_EXPIRED", "YouTube 分段地址已过期（HTTP 403）")
+            : sabrError(
+                "SABR_DENIED",
+                "YouTube 拒绝了" +
+                  (requestCount > 1 ? "后续" : "首个") +
+                  "分段请求（HTTP 403）",
+              );
+        } else {
+          failure = sabrError(
+            "SABR_HTTP",
+            "YouTube 分段请求失败（HTTP " + response.status + "）",
+          );
+        }
+      }
       return response;
     },
   });
   stream.on("streamProtectionStatusUpdate", ({ status }) => {
     if (status === 2 || status === 3) {
-      failure = "YouTube 要求额外的播放验证，当前无法下载";
+      failure = sabrError(
+        "SABR_VERIFICATION",
+        "YouTube 要求额外的播放验证，当前无法下载",
+      );
       void stream.abort();
     }
   });
@@ -63,7 +93,7 @@ export async function downloadSabr({ urls, sabr }, report) {
       if (end == null) continue;
       const previous = lastSegments.get(track.type) ?? 0;
       if (end > previous + 1) {
-        failure = "SABR 分段缺失，已停止保存，请刷新播放页重试";
+        failure = sabrError("SABR_INCOMPLETE", "SABR 分段缺失，已停止保存");
         void stream.abort();
         return;
       }
@@ -107,12 +137,13 @@ export async function downloadSabr({ urls, sabr }, report) {
       collect(videoStream),
       collect(audioStream),
     ]);
-    if (failure) throw Error(failure);
+    if (failure) throw failure;
     report({ status, bytes, fraction: 1 });
     return files;
   } catch (e) {
     if (!stream.isAborted && !stream.isErrored) await stream.abort();
-    throw Error(failure || "YouTube SABR 分段接收失败，请在原播放页重新解析", {
+    if (failure) throw failure;
+    throw Error("YouTube SABR 分段接收失败，请在原播放页重新解析", {
       cause: e,
     });
   }

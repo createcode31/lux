@@ -42,10 +42,24 @@ export function readYouTube(id) {
   }
   if (!response) return null;
   const { videoDetails, streamingData, playabilityStatus } = response;
-  const resources = performance
+  const requests = performance
     .getEntriesByType("resource")
     .filter((e) => e.name.includes("/videoplayback?"))
-    .slice(-100)
+    .slice(-100);
+  const resources = requests
+    .filter(
+      (e) =>
+        (!e.responseStatus || e.responseStatus < 400) &&
+        !/[?&]sabr=/.test(e.name),
+    )
+    .map((e) => e.name);
+  const completedSabr = requests
+    .filter(
+      (e) =>
+        (e.responseStatus === 200 ||
+          (!e.responseStatus && e.encodedBodySize > 0)) &&
+        /[?&]sabr=1(?:&|$)/.test(e.name),
+    )
     .map((e) => e.name);
   const currentSrc = player?.querySelector("video")?.currentSrc;
 
@@ -63,9 +77,12 @@ export function readYouTube(id) {
     videoPlaybackUstreamerConfig:
       response.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig
         ?.videoPlaybackUstreamerConfig,
+    clientName:
+      Number(window.ytcfg?.get?.("INNERTUBE_CONTEXT_CLIENT_NAME")) || undefined,
     clientVersion: window.ytcfg?.get?.("INNERTUBE_CONTEXT_CLIENT_VERSION"),
     currentSrc,
     resources,
+    completedSabr,
   };
 }
 
@@ -173,6 +190,46 @@ function codec(f) {
   return f.ext.toUpperCase();
 }
 
+// The initial metadata may predate the player's current CDN allocation.
+// Only consider successful media requests from this page with the exact
+// same media ID. A radio playlist can include ads and adjacent tracks.
+function playerEndpoint(value, completed = []) {
+  const advertised = new URL(value);
+  const mediaId = advertised.searchParams.get("id");
+  if (!mediaId) return advertised;
+  for (const raw of [...completed].reverse()) {
+    if (!isStreamURL(raw)) continue;
+    const u = new URL(raw);
+    const q = u.searchParams;
+    if (
+      q.get("id") !== mediaId ||
+      q.get("sabr") !== "1" ||
+      q.has("range") ||
+      q.has("sq")
+    )
+      continue;
+    if (
+      [...q.keys()].some((k) =>
+        /^(pot|token|access_token|auth|key|cookie|authorization)$/i.test(k),
+      )
+    )
+      continue;
+    return u;
+  }
+  return advertised;
+}
+
+function sameEndpoint(a, b) {
+  const key = (raw) => {
+    const url = new URL(raw);
+    // The request number is not a new source.
+    url.searchParams.delete("rn");
+    url.searchParams.sort();
+    return url.href;
+  };
+  return key(a) === key(b);
+}
+
 export function youtubeTracks(response, id) {
   if (response?.videoDetails?.videoId !== id || response.videoDetails.isLive)
     return [];
@@ -247,7 +304,10 @@ export function youtubeTracks(response, id) {
     response.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig
       ?.videoPlaybackUstreamerConfig;
   if (!config) return choices;
-  const endpoint = new URL(data.serverAbrStreamingUrl);
+  const endpoint = playerEndpoint(
+    data.serverAbrStreamingUrl,
+    response.completedSabr,
+  );
   const clientVersion =
     response.clientVersion || endpoint.searchParams.get("cver");
   const formats = (data.adaptiveFormats || []).filter(
@@ -272,7 +332,9 @@ export function youtubeTracks(response, id) {
     choices.push({
       title: response.videoDetails.title || id,
       label: [
-        "YouTube · SABR",
+        endpoint.href === data.serverAbrStreamingUrl
+          ? "YouTube · SABR"
+          : "YouTube · SABR · 播放中",
         video.qualityLabel || video.quality,
         codec({ ...video, ext }),
         ext.toUpperCase(),
@@ -285,7 +347,7 @@ export function youtubeTracks(response, id) {
       sabr: {
         videoId: id,
         clientInfo: {
-          clientName: 1,
+          clientName: response.clientName || 1,
           clientVersion: clientVersion || undefined,
         },
         videoPlaybackUstreamerConfig: config,
@@ -296,7 +358,7 @@ export function youtubeTracks(response, id) {
   return choices;
 }
 
-export async function youtube(id, tabId) {
+async function fromTab(id, tabId) {
   if (tabId == null) {
     const tabs = await chrome.tabs.query({
       url: [
@@ -305,65 +367,108 @@ export async function youtube(id, tabId) {
         "*://youtu.be/*",
       ],
     });
-    tabId = tabs.find((t) => t.url && youtubeId(t.url) === id)?.id;
+    tabId = tabs
+      .filter((t) => t.url && youtubeId(t.url) === id)
+      .sort(
+        (a, b) =>
+          Number(!!b.audible) - Number(!!a.audible) ||
+          (b.lastAccessed || 0) - (a.lastAccessed || 0),
+      )[0]?.id;
   }
-  let response;
-  if (tabId != null) {
-    const frames = await chrome.scripting
-      .executeScript({
-        target: { tabId },
-        world: "MAIN",
-        func: readYouTube,
-        args: [id],
-      })
-      .catch(() => []);
-    response = frames[0]?.result;
-    const choices = youtubeTracks(response, id);
-    if (choices.length) return choices;
-  }
-  if (
-    !response?.streamingData?.hlsManifestUrl &&
-    !response?.videoDetails?.isLive
-  ) {
-    const r = await fetch("https://www.youtube.com/watch?v=" + id, {
+  if (tabId == null) return null;
+  const frames = await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: readYouTube,
+      args: [id],
+    })
+    .catch(() => []);
+  return frames[0]?.result;
+}
+
+async function fromWatchPage(id) {
+  const r = await fetch(
+    "https://www.youtube.com/watch?v=" + encodeURIComponent(id),
+    {
       credentials: "include",
+      cache: "no-store",
       signal: AbortSignal.timeout(12000),
-    });
-    if (!r.ok) throw Error("YouTube 播放页返回 HTTP " + r.status);
-    const html = await r.text();
-    const initial = initialResponse(html);
-    if (initial?.videoDetails?.videoId === id) {
-      response = {
-        ...initial,
-        clientVersion: html.match(
-          /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([\d.]+)"/,
-        )?.[1],
-        resources: response?.resources,
-        currentSrc: response?.currentSrc,
-      };
-    } else if (!response) response = initial;
-  }
-  const choices = youtubeTracks(response, id);
-  if (choices.length) return choices;
-  if (response?.videoDetails?.isLive) throw Error("暂不支持 YouTube 直播");
-  const manifest = response?.streamingData?.hlsManifestUrl;
+    },
+  );
+  if (!r.ok) throw Error("YouTube 播放页返回 HTTP " + r.status);
+  const html = await r.text();
+  const initial = initialResponse(html);
   if (
-    manifest &&
-    response.videoDetails?.videoId === id &&
-    !response.streamingData.licenseInfos?.length
-  ) {
+    !initial ||
+    (initial.videoDetails?.videoId && initial.videoDetails.videoId !== id)
+  )
+    throw Error("YouTube 未返回当前视频的播放信息");
+  return {
+    ...initial,
+    clientName:
+      Number(
+        html.match(/"INNERTUBE_CONTEXT_CLIENT_NAME"\s*:\s*"?(\d+)/)?.[1],
+      ) || undefined,
+    clientVersion: html.match(
+      /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([\d.]+)"/,
+    )?.[1],
+  };
+}
+
+async function playerChoices(response, id) {
+  if (!response || response.videoDetails?.videoId !== id) return [];
+  const choices = youtubeTracks(response, id);
+  const data = response.streamingData;
+  const manifest = data?.hlsManifestUrl;
+  if (
+    !manifest ||
+    response.videoDetails.isLive ||
+    data.licenseInfos?.length ||
+    (response.playabilityStatus?.status &&
+      response.playabilityStatus.status !== "OK")
+  )
+    return choices;
+  // A player can advertise both HLS and SABR. Do not hide one behind the other.
+  try {
     const u = new URL(manifest);
-    if (u.protocol === "https:" && /(^|\.)googlevideo\.com$/.test(u.hostname)) {
+    if (
+      u.protocol === "https:" &&
+      !u.username &&
+      !u.password &&
+      /(^|\.)googlevideo\.com$/.test(u.hostname)
+    ) {
       const playlists = await variants(u.href);
-      return playlists.map(({ url, label, audio }) => ({
+      const hls = playlists.map(({ url, label, audio }) => ({
         title: response.videoDetails.title || id,
         urls: [url],
         label: "YouTube · " + label,
         hls: true,
         audio,
       }));
+      return choices[0]?.sabr ? [...hls, ...choices] : [...choices, ...hls];
     }
+  } catch (e) {
+    if (!choices.length) throw e;
   }
+  return choices;
+}
+
+export async function youtube(id, tabId) {
+  let response = await fromTab(id, tabId);
+  const options = await playerChoices(response, id);
+  if (options.length) return options;
+  if (!response?.videoDetails?.isLive) {
+    const page = await fromWatchPage(id);
+    response = {
+      ...page,
+      resources: response?.resources,
+      currentSrc: response?.currentSrc,
+    };
+    const fresh = await playerChoices(response, id);
+    if (fresh.length) return fresh;
+  }
+  if (response?.videoDetails?.isLive) throw Error("暂不支持 YouTube 直播");
   if (response?.playabilityStatus?.reason)
     throw Error("YouTube · " + response.playabilityStatus.reason);
   if (response?.streamingData?.serverAbrStreamingUrl)
@@ -371,4 +476,21 @@ export async function youtube(id, tabId) {
       "YouTube 返回了 SABR 地址，但缺少可配对的轨道或播放配置，请在正片播放后重试",
     );
   throw Error("YouTube 未提供可直接下载的音视频地址，请播放正片后重试");
+}
+
+// Re-resolve metadata only. Never resubmit a failed SABR request or pick a
+// different quality in the background. All choices require a new user click.
+export async function refreshYouTube(job) {
+  const id = job.sabr.videoId;
+  if (!/^[\w-]{11}$/.test(id)) throw Error("视频编号无效");
+  const response = await fromWatchPage(id);
+  if (
+    response.playabilityStatus?.reason &&
+    response.playabilityStatus.status !== "OK"
+  )
+    throw Error("YouTube · " + response.playabilityStatus.reason);
+  const options = await playerChoices(response, id);
+  return options.filter(
+    (o) => !o.sabr || !sameEndpoint(o.urls[0], job.urls[0]),
+  );
 }

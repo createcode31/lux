@@ -1,4 +1,5 @@
-import { http, showSources } from "./sources.js";
+import { refreshYouTube } from "./youtube.js";
+import { http, showChoice, showSources } from "./sources.js";
 const $ = (s) => document.querySelector(s);
 const channel = new BroadcastChannel("lux");
 const db = new Promise((resolve, reject) => {
@@ -125,6 +126,7 @@ async function download(job, id = crypto.randomUUID()) {
   if (busy) throw Error("请等待当前下载完成");
   busy = true;
   $("#import button").disabled = true;
+  $("#recovery").hidden = true;
   $("#progress").textContent = "";
   updateProgress({ status: "准备下载…" });
   try {
@@ -133,7 +135,16 @@ async function download(job, id = crypto.randomUUID()) {
     try {
       await save(job, id);
     } catch (e) {
-      $("#progress").textContent = "下载失败 · " + e.message + " · 可刷新重试";
+      if (job.sabr) {
+        // A saved SABR endpoint is temporary. Do not replay a rejected job
+        // from the library URL when the page is reloaded.
+        history.replaceState(null, "", location.pathname);
+        await chrome.storage.session.remove(id);
+        showRecovery(job, e);
+      } else {
+        $("#progress").textContent =
+          "下载失败 · " + e.message + " · 可刷新重试";
+      }
     }
   } finally {
     $("#transfer").hidden = true;
@@ -147,7 +158,8 @@ async function save(job, id) {
     const file = await new Promise((resolve, reject) => {
       worker.onerror = () => reject(Error("无法启动下载模块"));
       worker.onmessage = ({ data }) => {
-        if (data.error) reject(Error(data.error));
+        if (data.error)
+          reject(Object.assign(Error(data.error), { code: data.code }));
         else if (data.status) updateProgress(data);
         else resolve(data);
       };
@@ -173,6 +185,50 @@ async function start() {
   await download(job, id);
 }
 
+async function selectEntry(entry) {
+  $("#choices").replaceChildren();
+  status.textContent = entry.title;
+  await download(entry);
+}
+function showRecovery(job, error) {
+  const url =
+    "https://www.youtube.com/watch?v=" + encodeURIComponent(job.sabr.videoId);
+  input.value = url;
+  status.textContent = [job.title, job.label].filter(Boolean).join(" · ");
+  $("#progress").textContent = "下载失败 · " + error.message;
+  $("#recovery").hidden = false;
+  $("#recovery").scrollIntoView({ block: "nearest" });
+  $("#open-source").onclick = () => chrome.tabs.create({ url });
+  const refresh = $("#refresh-sources");
+  refresh.hidden = error.code === "SABR_VERIFICATION";
+  refresh.onclick = async () => {
+    if (resolving || busy) return;
+    resolving = true;
+    refresh.disabled = true;
+    $("#import button").disabled = true;
+    $("#choices").replaceChildren();
+    status.textContent = "重新读取 YouTube 播放信息…";
+    try {
+      const options = await refreshYouTube(job);
+      status.textContent = options.length
+        ? "请选择新的播放源"
+        : "没有新的可用播放源，已停止重试。";
+      for (const entry of options)
+        showChoice(entry, $("#choices"), status, selectEntry);
+      if (options.length) {
+        $("#progress").textContent = "";
+        $("#recovery").hidden = true;
+      }
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      resolving = false;
+      refresh.disabled = false;
+      $("#import button").disabled = false;
+    }
+  };
+}
+
 const input = $("#url");
 const status = $("#status");
 let resolving = false;
@@ -181,6 +237,7 @@ $("#import").onsubmit = async (e) => {
   if (busy || resolving) return;
   resolving = true;
   $("#import button").disabled = true;
+  $("#recovery").hidden = true;
   $("#progress").textContent = "";
   $("#choices").replaceChildren();
   try {
@@ -189,11 +246,7 @@ $("#import").onsubmit = async (e) => {
       list: $("#choices"),
       status,
       auto: true,
-      async download(entry) {
-        $("#choices").replaceChildren();
-        status.textContent = entry.title;
-        await download(entry);
-      },
+      download: selectEntry,
     });
   } catch (e) {
     status.textContent = e.message;
