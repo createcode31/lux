@@ -43,6 +43,16 @@ const dir = process.cwd() + "/dist",
     l.on("dialog", (d) => d.accept());
     await l.getByText("删除").click();
     await l.waitForSelector("article", { state: "detached" });
+  } catch (error) {
+    for (const page of ctx.pages())
+      console.error(
+        page.url(),
+        await page
+          .locator("body")
+          .innerText({ timeout: 1000 })
+          .catch(() => ""),
+      );
+    throw error;
   } finally {
     await ctx.close();
   }
