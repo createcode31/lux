@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ffmpeg/core": "0.12.10",
+    "esbuild": "0.25.12",
+    "m3u8-parser": "7.2.0"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1",
+    "prettier": "3.6.2"
+  }
+}

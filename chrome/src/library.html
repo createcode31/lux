@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Lux · 我的影库</title
+  ><link rel="stylesheet" href="style.css" />
+  <body>
+    <main>
+      <header><b>Lux</b><span>●　浏览器本地存储</span></header>
+      <h1>我的影库</h1>
+      <p id="progress" role="status"></p>
+      <section hidden>
+        <video controls playsinline></video>
+        <h2></h2>
+      </section>
+      <header>
+        <strong id="total"></strong
+        ><input type="search" placeholder="搜索标题" aria-label="搜索标题" />
+      </header>
+      <div id="list"></div>
+    </main>
+    <script type="module" src="library.js"></script>
+  </body>
+</html>
