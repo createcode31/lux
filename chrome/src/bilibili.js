@@ -50,13 +50,20 @@ export function readPlayer() {
   };
 }
 
+function isPeer(url) {
+  return /(^|\.)mcdn\.bilivideo\.cn$/.test(new URL(url).hostname);
+}
 function addresses(track) {
-  return [
+  const urls = [
     track.baseUrl || track.base_url || track.url,
     ...(track.backupUrl || track.backup_url || []),
   ]
     .map(cdn)
     .filter(Boolean);
+  // Keep peer nodes as a last resort when a regular CDN is available.
+  return [...new Set(urls)].sort(
+    (a, b) => Number(isPeer(a)) - Number(isPeer(b)),
+  );
 }
 function bitrate(a, b) {
   return (b.bandwidth || 0) - (a.bandwidth || 0);

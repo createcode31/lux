@@ -48,3 +48,57 @@ test("reject incomplete files, gaps and unexpected payloads", async (t) => {
     t.mock.restoreAll();
   }
 });
+test("active downloads can last longer than one minute", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let input;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_, { signal }) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            input = controller;
+            signal.addEventListener("abort", () =>
+              controller.error(signal.reason),
+            );
+            controller.enqueue(new Uint8Array(1));
+          },
+        }),
+      ),
+  );
+  const blob = await readMedia(url, 3, (n) => {
+    t.mock.timers.tick(40000);
+    if (n < 3) input.enqueue(new Uint8Array(1));
+    else input.close();
+  });
+  assert.equal(blob.size, 3);
+});
+test("a stalled media response aborts after a minute", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(
+    globalThis,
+    "fetch",
+    (_, { signal }) =>
+      new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      ),
+  );
+  const pending = readMedia(url, 0, () => {});
+  t.mock.timers.tick(60000);
+  await assert.rejects(pending, /超时/);
+});
+test("a denied media range is eligible for manual refresh", async (t) => {
+  t.mock.method(globalThis, "fetch", async (_, init) =>
+    init.headers?.Range
+      ? new Response("", { status: 403 })
+      : new Response("abc", {
+          status: 206,
+          headers: { "Content-Range": "bytes 0-2/6" },
+        }),
+  );
+  await assert.rejects(
+    readMedia(url, 6, () => {}),
+    { code: "MEDIA_DENIED" },
+  );
+});

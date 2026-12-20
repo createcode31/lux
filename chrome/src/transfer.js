@@ -1,8 +1,33 @@
 import { get } from "./media.js";
 
+// Limit inactivity, not total duration. Reset after every chunk.
+export async function readMedia(url, expected, report) {
+  const controller = new AbortController();
+  let timer;
+  const reset = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(Error("媒体接收超时")), 60000);
+  };
+  reset();
+  try {
+    return await receive(
+      url,
+      expected,
+      (bytes, total) => {
+        reset();
+        report(bytes, total);
+      },
+      controller.signal,
+    );
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 // Consume the stream as it arrives. If a CDN returns only the first byte
 // range, resume at the exact offset and reject gaps or repeated ranges.
-export async function readMedia(url, expected, report) {
+async function receive(url, expected, report, signal) {
   let received = 0;
   let total = Number(expected) || 0;
   let type;
@@ -11,6 +36,7 @@ export async function readMedia(url, expected, report) {
     const response = await get(
       url,
       received ? { Range: "bytes=" + received + "-" } : undefined,
+      signal,
     );
     type = response.headers.get("content-type") || "";
     if (/text\/html|application\/(json|vnd\.yt-ump)/i.test(type))

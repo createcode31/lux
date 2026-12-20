@@ -4,6 +4,7 @@ import {
   youtubeId,
   initialResponse,
   youtubeTracks,
+  refreshYouTube,
   youtube,
   readYouTube,
 } from "./src/youtube.js";
@@ -184,4 +185,22 @@ test("player metadata ignores denied and unrelated radio requests", (t) => {
   assert.deepEqual(response.completedSabr, [current]);
   assert.deepEqual(response.resources, [cdn + "itag=123"]);
   assert.equal(response.clientName, 2);
+});
+test("manual refresh excludes old direct media and retains a new URL", async (t) => {
+  const info = {
+    videoDetails: details,
+    streamingData: { adaptiveFormats: [{ ...video }, audio] },
+  };
+  const [job] = youtubeTracks(info, id);
+  assert.equal(job.youtubeId, id);
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response("var ytInitialPlayerResponse=" + JSON.stringify(info)),
+  );
+  assert.deepEqual(await refreshYouTube(job), []);
+  info.streamingData.adaptiveFormats[0].url += "&fresh=1";
+  const [entry] = await refreshYouTube(job);
+  assert.deepEqual(entry.urls, [video.url + "&fresh=1", audio.url]);
 });

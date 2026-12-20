@@ -1,3 +1,4 @@
+import { exportName } from "./filename.js";
 import { refreshYouTube } from "./youtube.js";
 import { http, showChoice, showSources } from "./sources.js";
 const $ = (s) => document.querySelector(s);
@@ -83,8 +84,7 @@ async function render() {
       action("导出", () => {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download =
-          title.slice(0, 120).replace(/[\\/:*?"<>|]/g, "_") + "." + ext;
+        a.download = exportName(title, ext);
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       }),
@@ -135,8 +135,8 @@ async function download(job, id = crypto.randomUUID()) {
     try {
       await save(job, id);
     } catch (e) {
-      if (job.sabr) {
-        // A saved SABR endpoint is temporary. Do not replay a rejected job
+      if (job.sabr || (job.youtubeId && e.code === "MEDIA_DENIED")) {
+        // A saved YouTube endpoint is temporary. Do not replay a rejected job
         // from the library URL when the page is reloaded.
         history.replaceState(null, "", location.pathname);
         await chrome.storage.session.remove(id);
@@ -154,10 +154,20 @@ async function download(job, id = crypto.randomUUID()) {
 }
 async function save(job, id) {
   const worker = new Worker("download.js", { type: "module" });
+  let idle;
   try {
     const file = await new Promise((resolve, reject) => {
+      // Terminating the worker also cancels a stalled SABR response body.
+      const watch = () => {
+        if (!job.sabr) return;
+        clearTimeout(idle);
+        idle = setTimeout(() => reject(Error("YouTube 分段接收超时")), 60000);
+      };
+      watch();
       worker.onerror = () => reject(Error("无法启动下载模块"));
       worker.onmessage = ({ data }) => {
+        if (data.sabrProgress) watch();
+        else clearTimeout(idle);
         if (data.error)
           reject(Object.assign(Error(data.error), { code: data.code }));
         else if (data.status) updateProgress(data);
@@ -173,6 +183,7 @@ async function save(job, id) {
     channel.postMessage("refresh");
     await render();
   } finally {
+    clearTimeout(idle);
     worker.terminate();
   }
 }
@@ -192,7 +203,8 @@ async function selectEntry(entry) {
 }
 function showRecovery(job, error) {
   const url =
-    "https://www.youtube.com/watch?v=" + encodeURIComponent(job.sabr.videoId);
+    "https://www.youtube.com/watch?v=" +
+    encodeURIComponent(job.sabr?.videoId ?? job.youtubeId);
   input.value = url;
   status.textContent = [job.title, job.label].filter(Boolean).join(" · ");
   $("#progress").textContent = "下载失败 · " + error.message;

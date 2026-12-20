@@ -1,12 +1,16 @@
 import { Parser } from "m3u8-parser";
-export async function get(url, headers) {
+export async function get(url, headers, signal = AbortSignal.timeout(60000)) {
   if (!/^https?:\/\//i.test(url)) throw Error("不支持此地址");
   const response = await fetch(url, {
     credentials: "omit",
     headers,
-    signal: AbortSignal.timeout(60000),
+    signal,
   });
-  if (!response.ok) throw Error("HTTP " + response.status);
+  if (!response.ok) {
+    const error = Error("HTTP " + response.status);
+    if ([403, 410].includes(response.status)) error.code = "MEDIA_DENIED";
+    throw error;
+  }
   return response;
 }
 async function playlist(url) {

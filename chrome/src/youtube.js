@@ -262,6 +262,7 @@ export function youtubeTracks(response, id) {
     const quality =
       video.qualityLabel || (video.height ? video.height + "p" : video.quality);
     choices.push({
+      youtubeId: id,
       title: response.videoDetails.title || id,
       label: [
         "YouTube",
@@ -330,6 +331,7 @@ export function youtubeTracks(response, id) {
     );
     if (!sound) continue;
     choices.push({
+      youtubeId: id,
       title: response.videoDetails.title || id,
       label: [
         endpoint.href === data.serverAbrStreamingUrl
@@ -440,6 +442,7 @@ async function playerChoices(response, id) {
     ) {
       const playlists = await variants(u.href);
       const hls = playlists.map(({ url, label, audio }) => ({
+        youtubeId: id,
         title: response.videoDetails.title || id,
         urls: [url],
         label: "YouTube · " + label,
@@ -481,7 +484,7 @@ export async function youtube(id, tabId) {
 // Re-resolve metadata only. Never resubmit a failed SABR request or pick a
 // different quality in the background. All choices require a new user click.
 export async function refreshYouTube(job) {
-  const id = job.sabr.videoId;
+  const id = job.sabr?.videoId ?? job.youtubeId;
   if (!/^[\w-]{11}$/.test(id)) throw Error("视频编号无效");
   const response = await fromWatchPage(id);
   if (
@@ -491,6 +494,9 @@ export async function refreshYouTube(job) {
     throw Error("YouTube · " + response.playabilityStatus.reason);
   const options = await playerChoices(response, id);
   return options.filter(
-    (o) => !o.sabr || !sameEndpoint(o.urls[0], job.urls[0]),
+    (o) =>
+      o.audio !== job.audio ||
+      o.urls.length !== job.urls.length ||
+      o.urls.some((url, i) => !sameEndpoint(url, job.urls[i])),
   );
 }

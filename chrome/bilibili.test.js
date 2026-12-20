@@ -81,3 +81,17 @@ test("avoid stale SPA play info and only pair resources for the selected cid", a
   player.resources.shift();
   await assert.rejects(() => bilibili(videoId(url), "fixture", 1), /403/);
 });
+test("prefer regular backup CDN over mcdn peers without dropping the last fallback", () => {
+  const peer = "https://xy.mcdn.bilivideo.cn:8082/v1/resource/test.m4s";
+  const [entry] = tracks(
+    {
+      dash: {
+        video: [{ baseUrl: peer, backupUrl: [peer, video, video] }],
+        audio: dash.audio,
+      },
+    },
+    "test",
+  );
+  assert.deepEqual(entry.urls, [video, audio]);
+  assert.deepEqual(entry.backups, [[peer], []]);
+});

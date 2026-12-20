@@ -64,7 +64,9 @@ async function collectFiles({ urls, hls, audio, backups = [], sizes = [] }) {
 async function download(job) {
   const { urls, hls, mux, container, sabr } = job;
   const files = sabr
-    ? await downloadSabr(job, (update) => postMessage(update))
+    ? await downloadSabr(job, (update) =>
+        postMessage({ ...update, sabrProgress: true }),
+      )
     : await collectFiles(job);
   const ext =
     container || new URL(urls[0]).pathname.split(".").pop().toLowerCase();

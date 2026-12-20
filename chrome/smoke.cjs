@@ -26,6 +26,7 @@ const dir = process.cwd() + "/dist",
     await l.reload();
     await l.getByText("▶ 播放").click();
     await l.waitForSelector("video[src]");
+    assert.equal(await l.locator("video").evaluate((v) => v.loop), true);
     const [d] = await Promise.all([
       l.waitForEvent("download"),
       l.getByText("导出").click(),
