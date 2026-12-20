@@ -122,3 +122,22 @@ section {
     flex-basis: 100%;
   }
 }
+#import {
+  display: flex;
+  gap: 10px;
+}
+#url {
+  flex: 1;
+  min-width: 0;
+}
+#choices {
+  max-height: 36vh;
+  overflow: auto;
+}
+#status {
+  overflow-wrap: anywhere;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

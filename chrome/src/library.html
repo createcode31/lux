@@ -9,6 +9,21 @@
     <main>
       <header><b>Lux</b><span>●　浏览器本地存储</span></header>
       <h1>我的影库</h1>
+      <form id="import">
+        <input
+          type="url"
+          id="url"
+          required
+          placeholder="粘贴视频网址 · Ctrl + V"
+          aria-label="视频网址"
+          autocomplete="off"
+        />
+        <button class="primary">解析下载</button>
+      </form>
+      <p id="status" role="status">
+        可直接按 Ctrl + V 粘贴网址。单个来源自动下载，多个来源可选画质。
+      </p>
+      <div id="choices"></div>
       <p id="progress" role="status"></p>
       <section hidden>
         <video controls playsinline></video>

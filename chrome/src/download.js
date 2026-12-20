@@ -1,20 +1,34 @@
 import { get, segments } from "./media.js";
 import createCore from "./ffmpeg-core.js";
-async function download({ urls, hls, audio, mux }) {
+async function fetchPart(url, backups) {
+  let failure;
+  for (const source of [url, ...backups]) {
+    try {
+      const r = await get(source);
+      if (/text\/html|application\/json/i.test(r.headers.get("content-type")))
+        throw Error("服务器未返回媒体内容");
+      const blob = await r.blob();
+      if (!blob.size) throw Error("媒体内容为空");
+      return blob;
+    } catch (e) {
+      failure = e;
+    }
+  }
+  throw failure;
+}
+async function download({ urls, hls, audio, mux, backups = [] }) {
   const tracks = hls ? [await segments(urls[0])] : urls.map((u) => [u]);
   if (audio) tracks.push(await segments(audio));
   const files = [];
   let count = 0;
-  for (const track of tracks) {
+  const total = tracks.reduce((sum, track) => sum + track.length, 0);
+  for (const [index, track] of tracks.entries()) {
     const parts = [];
     for (const url of track) {
       postMessage({
-        status: "下载中 · " + ++count + " / " + tracks.flat().length,
+        status: "下载中 · " + ++count + " / " + total,
       });
-      const r = await get(url);
-      if (/text\/html|application\/json/i.test(r.headers.get("content-type")))
-        throw Error("服务器未返回媒体内容");
-      parts.push(await r.blob());
+      parts.push(await fetchPart(url, backups[index] || []));
     }
     files.push(new Blob(parts, { type: parts[0].type }));
   }

@@ -43,6 +43,86 @@ const dir = process.cwd() + "/dist",
     l.on("dialog", (d) => d.accept());
     await l.getByText("删除").click();
     await l.waitForSelector("article", { state: "detached" });
+
+    // No extension clipboard permission: a real user paste is sufficient.
+    const paste = async (text) => {
+      const input = l.locator("#url");
+      await l.bringToFront();
+      await input.fill(text);
+      await input.selectText();
+      await l.keyboard.press("Control+c");
+      await input.fill("");
+      await input.blur();
+      await l.keyboard.press("Control+v");
+    };
+    await paste("http://127.0.0.1:17632/video.mp4");
+    await l.locator("#list article").waitFor();
+    assert.match(await l.locator("#list").innerText(), /video/);
+    await l.getByText("删除").click();
+    await l.waitForSelector("article", { state: "detached" });
+
+    const cdn = "https://fixture.bilivideo.com/";
+    const pageURL = "https://www.bilibili.com/video/BV1qM4y1w716/";
+    const dash = {
+      video: [
+        {
+          id: 80,
+          codecid: 7,
+          height: 1080,
+          base_url: cdn + "bad.m4s",
+          backup_url: [cdn + "video.m4s"],
+        },
+        { id: 64, codecid: 7, height: 720, baseUrl: cdn + "video.m4s" },
+      ],
+      audio: [{ codecs: "mp4a.40.2", baseUrl: cdn + "audio.m4s" }],
+    };
+    await ctx.route(cdn + "**", (route) => {
+      const path = route.request().url().slice(cdn.length);
+      if (path === "bad.m4s") return route.fulfill({ status: 403 });
+      const file = path === "video.m4s" ? "video.mp4" : "audio.m4a";
+      return route.fulfill({
+        path: process.env.FIXTURE_DIR + "/" + file,
+        headers: { "Access-Control-Allow-Origin": "*" },
+      });
+    });
+    await ctx.route(pageURL, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body:
+          '<title>Bilibili fixture</title><video src="blob:fixture"></video><script>window.__playinfo__=' +
+          JSON.stringify({ data: { dash } }) +
+          "</script>",
+      }),
+    );
+    await site.goto(pageURL);
+    const popup = await ctx.newPage();
+    await site.bringToFront();
+    await popup.goto(url + "popup.html");
+    await popup.getByText(/1080p/).waitFor();
+    assert.equal(await popup.locator("article").count(), 2);
+    await popup.close();
+    await paste(pageURL);
+    await l
+      .locator("#choices article")
+      .filter({ hasText: "1080p" })
+      .locator("button")
+      .click();
+    await l.locator("#list article").waitFor();
+    const [mp4] = await Promise.all([
+      l.waitForEvent("download"),
+      l.getByText("导出").click(),
+    ]);
+    const streams = execFileSync("ffprobe", [
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=codec_type",
+      "-of",
+      "csv=p=0",
+      await mp4.path(),
+    ]).toString();
+    assert.match(streams, /audio/);
+    assert.match(streams, /video/);
   } catch (error) {
     for (const page of ctx.pages())
       console.error(

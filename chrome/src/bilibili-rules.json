@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.bilibili.com/"
+        }
+      ]
+    },
+    "condition": {
+      "initiatorDomains": ["illkjnhloikjjjbdcobpphfpddoplanf"],
+      "requestDomains": [
+        "api.bilibili.com",
+        "bilivideo.com",
+        "bilivideo.cn",
+        "bilivideo.net",
+        "acgvideo.com"
+      ],
+      "resourceTypes": ["xmlhttprequest"]
+    }
+  }
+]

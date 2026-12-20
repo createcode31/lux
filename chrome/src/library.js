@@ -1,3 +1,4 @@
+import { http, showSources } from "./sources.js";
 const $ = (s) => document.querySelector(s);
 const channel = new BroadcastChannel("lux");
 const db = new Promise((resolve, reject) => {
@@ -46,9 +47,10 @@ async function render() {
     size(items.reduce((n, i) => n + i.blob.size, 0));
   if (playing && !items.some((i) => i.id === playing)) stop();
   const list = $("#list");
+  const query = $("input[type=search]").value.toLowerCase();
   list.replaceChildren();
   for (const { id, title, date, blob, ext } of items) {
-    if (!title.toLowerCase().includes($("input").value.toLowerCase())) continue;
+    if (!title.toLowerCase().includes(query)) continue;
     const row = document.createElement("article"),
       text = document.createElement("div"),
       meta = document.createElement("small");
@@ -100,13 +102,27 @@ async function render() {
       : "影库还是空的。打开视频网页，点击 Lux 图标下载。";
 }
 channel.onmessage = render;
-$("input").oninput = render;
-async function start() {
-  await render();
-  const id = location.hash.slice(1);
-  if (!id) return;
-  const job = (await chrome.storage.session.get(id))[id];
-  if (!job) throw Error("任务已过期，请重新选择");
+$("input[type=search]").oninput = render;
+let busy = false;
+async function download(job, id = crypto.randomUUID()) {
+  if (busy) throw Error("请等待当前下载完成");
+  busy = true;
+  $("#import button").disabled = true;
+  $("#progress").textContent = "准备下载…";
+  try {
+    await chrome.storage.session.set({ [id]: job });
+    history.replaceState(null, "", "#" + id);
+    try {
+      await save(job, id);
+    } catch (e) {
+      $("#progress").textContent = "下载失败 · " + e.message + " · 可刷新重试";
+    }
+  } finally {
+    busy = false;
+    $("#import button").disabled = false;
+  }
+}
+async function save(job, id) {
   const worker = new Worker("download.js", { type: "module" });
   try {
     const file = await new Promise((resolve, reject) => {
@@ -129,6 +145,61 @@ async function start() {
     worker.terminate();
   }
 }
+async function start() {
+  await render();
+  const id = location.hash.slice(1);
+  if (!id) return;
+  const job = (await chrome.storage.session.get(id))[id];
+  if (!job) throw Error("任务已过期，请重新选择");
+  await download(job, id);
+}
+
+const input = $("#url");
+const status = $("#status");
+let resolving = false;
+$("#import").onsubmit = async (e) => {
+  e.preventDefault();
+  if (busy || resolving) return;
+  resolving = true;
+  $("#import button").disabled = true;
+  $("#progress").textContent = "";
+  $("#choices").replaceChildren();
+  try {
+    await showSources({
+      url: input.value.trim(),
+      list: $("#choices"),
+      status,
+      auto: true,
+      async download(entry) {
+        $("#choices").replaceChildren();
+        status.textContent = entry.title;
+        await download(entry);
+      },
+    });
+  } catch (e) {
+    status.textContent = e.message;
+  } finally {
+    resolving = false;
+    $("#import button").disabled = busy;
+  }
+};
+document.addEventListener("paste", (e) => {
+  if (e.target.closest("input[type=search],textarea,[contenteditable]")) return;
+  const text = e.clipboardData?.getData("text/plain").trim();
+  if (!text) return;
+  const url = text.match(/https?:\/\/[^\s<>"，。】]+/i)?.[0];
+  if (!http(url)) {
+    status.textContent = "剪贴板中没有可用的视频网址";
+    return;
+  }
+  e.preventDefault();
+  if (busy || resolving) {
+    status.textContent = "请等待当前任务完成后再粘贴";
+    return;
+  }
+  input.value = url;
+  $("#import").requestSubmit();
+});
 start().catch(
   (e) => ($("#progress").textContent = e.message + " · 可刷新重试"),
 );
