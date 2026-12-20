@@ -1,3 +1,4 @@
+import { downloadSabr } from "./sabr.js";
 import { readMedia } from "./transfer.js";
 import { segments } from "./media.js";
 import createCore from "./ffmpeg-core.js";
@@ -12,15 +13,7 @@ async function fetchPart(url, backups, size, report) {
   }
   throw failure;
 }
-async function download({
-  urls,
-  hls,
-  audio,
-  mux,
-  backups = [],
-  sizes = [],
-  container,
-}) {
+async function collectFiles({ urls, hls, audio, backups = [], sizes = [] }) {
   const tracks = hls ? [await segments(urls[0])] : urls.map((u) => [u]);
   if (audio) tracks.push(await segments(audio));
   const files = [];
@@ -66,6 +59,13 @@ async function download({
     }
     files.push(new Blob(parts, { type: parts[0].type }));
   }
+  return files;
+}
+async function download(job) {
+  const { urls, hls, mux, container, sabr } = job;
+  const files = sabr
+    ? await downloadSabr(job, (update) => postMessage(update))
+    : await collectFiles(job);
   const ext =
     container || new URL(urls[0]).pathname.split(".").pop().toLowerCase();
   const types = {
@@ -76,7 +76,7 @@ async function download({
     ogg: "audio/ogg",
     wav: "audio/wav",
   };
-  if (!hls && urls.length === 1 && types[ext])
+  if (!hls && files.length === 1 && types[ext])
     return { blob: files[0].slice(0, files[0].size, types[ext]), ext };
   postMessage({ status: "FFmpeg · 正在合并音视频" });
   const core = await createCore({

@@ -1,8 +1,13 @@
-## Lux · Chrome MV3 v1.1.1
+## Lux · Chrome MV3 v1.1.2
+
+- 新增 YouTube SABR 点播下载（实验性）。播放器提供可用的分段地址、播放配置和匹配的音视频轨道时，弹窗和粘贴网址功能会列出 SABR 画质。扩展并行接收音视频分段，通过本地 FFmpeg 合并并存入影库。
+- 播放页返回的数据可能因视频、账号或地区不同而变化。缺少配置、需要额外播放验证、直播或受保护的内容可能无法下载。下载时保持影库页打开。如果播放地址过期，刷新原视频页并重新选择画质。
+- 通过模拟 SABR 响应和本地音视频样本测试，尚未在真实 YouTube 视频上验证。未新增扩展权限。
+
+### 其他功能
 
 - 改进 YouTube 解析。普通播放页、Shorts、嵌入页和 youtu.be 链接可通过弹窗或影库粘贴解析。识别播放器提供的媒体地址，支持 MP4、WebM 和音视频分轨合并。可先在原页面播放正片，再点击插件获取当前可用选项。
 - 影库新增下载进度条，显示已下载大小、分片或轨道序号和合并状态。单文件总大小未知时显示动态进度，多个分片大小未知时按分片计数。完成后显示保存结果。
-- 本版未增加扩展权限。YouTube 可用画质取决于当前播放页，只有 SABR 分段流或受保护内容时可能没有可下载选项。扩展测试使用模拟的 YouTube 播放页和本地音视频样本。
 
 ### 使用说明
 
@@ -23,3 +28,5 @@
 在 chrome 目录使用 Go 1.24.13、Node 22 和 zip，执行 npm ci 和 bash build.sh。加载 dist 目录或分发 lux-chrome.zip。测试需要 FFmpeg、Python 3 和 npx playwright install chromium，运行 bash smoke.sh。
 
 打包的单线程 [@ffmpeg/core 0.12.10](https://www.npmjs.com/package/@ffmpeg/core/v/0.12.10) 采用 [GPL-2.0-or-later](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)，[源码及构建脚本](https://github.com/ffmpegwasm/ffmpeg.wasm)。播放器和解析器全部从本地加载。
+
+SABR 和 UMP 协议由本地打包的 [googlevideo 5.2.0](https://www.npmjs.com/package/googlevideo/v/5.2.0) 处理，MIT 许可证随包提供。

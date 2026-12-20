@@ -177,7 +177,11 @@ export async function showSources({
     list.append(row);
   }
   await resolve(url, title, tabId, (entry) => {
-    const key = JSON.stringify([entry.urls, entry.audio]);
+    const key = JSON.stringify([
+      entry.urls,
+      entry.audio,
+      entry.sabr?.formats.map((f) => [f.itag, f.xtags]),
+    ]);
     if (choices.has(key) || !entry.urls.length || !entry.urls.every(http))
       return;
     choices.set(key, entry);

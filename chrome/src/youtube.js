@@ -1,3 +1,4 @@
+import { isStreamURL, buildSabrFormat } from "./sabr.js";
 import { variants } from "./media.js";
 
 // Keep the video ID independent of playlist, time and sharing parameters.
@@ -59,6 +60,10 @@ export function readYouTube(id) {
       reason: playabilityStatus?.reason,
     },
     streamingData,
+    videoPlaybackUstreamerConfig:
+      response.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig
+        ?.videoPlaybackUstreamerConfig,
+    clientVersion: window.ytcfg?.get?.("INNERTUBE_CONTEXT_CLIENT_VERSION"),
     currentSrc,
     resources,
   };
@@ -172,7 +177,13 @@ export function youtubeTracks(response, id) {
   if (response?.videoDetails?.videoId !== id || response.videoDetails.isLive)
     return [];
   const data = response.streamingData;
-  if (!data || data.licenseInfos?.length) return [];
+  if (
+    !data ||
+    data.licenseInfos?.length ||
+    (response.playabilityStatus?.status &&
+      response.playabilityStatus.status !== "OK")
+  )
+    return [];
   const current = mediaURL(response.currentSrc);
   const resources = (response.resources || [])
     .map(mediaURL)
@@ -229,6 +240,59 @@ export function youtubeTracks(response, id) {
     const sound = audio.find((a) => a.ext === f.ext);
     if (sound) add(f, sound);
   }
+  if (choices.length || !isStreamURL(data.serverAbrStreamingUrl))
+    return choices;
+  const config =
+    response.videoPlaybackUstreamerConfig ||
+    response.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig
+      ?.videoPlaybackUstreamerConfig;
+  if (!config) return choices;
+  const endpoint = new URL(data.serverAbrStreamingUrl);
+  const clientVersion =
+    response.clientVersion || endpoint.searchParams.get("cver");
+  const formats = (data.adaptiveFormats || []).filter(
+    (f) => f.itag && !f.drmFamilies?.length && !f.licenseInfos?.length,
+  );
+  const audioFormats = formats
+    .filter((f) => f.mimeType?.startsWith("audio/"))
+    .sort(
+      (a, b) =>
+        Number(!!b.audioTrack?.audioIsDefault) -
+          Number(!!a.audioTrack?.audioIsDefault) || b.bitrate - a.bitrate,
+    );
+  // Unlike direct URLs every quality uses the same endpoint. Select the
+  // actual video and audio representations when the user starts a job.
+  for (const video of formats) {
+    const ext = video.mimeType?.match(/^video\/(mp4|webm)\b/)?.[1];
+    if (!ext) continue;
+    const sound = audioFormats.find(
+      (f) => f.mimeType.split(";")[0] === "audio/" + ext,
+    );
+    if (!sound) continue;
+    choices.push({
+      title: response.videoDetails.title || id,
+      label: [
+        "YouTube · SABR",
+        video.qualityLabel || video.quality,
+        codec({ ...video, ext }),
+        ext.toUpperCase(),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      urls: [endpoint.href],
+      container: ext,
+      mux: true,
+      sabr: {
+        videoId: id,
+        clientInfo: {
+          clientName: 1,
+          clientVersion: clientVersion || undefined,
+        },
+        videoPlaybackUstreamerConfig: config,
+        formats: [video, sound].map(buildSabrFormat),
+      },
+    });
+  }
   return choices;
 }
 
@@ -266,10 +330,14 @@ export async function youtube(id, tabId) {
       signal: AbortSignal.timeout(12000),
     });
     if (!r.ok) throw Error("YouTube 播放页返回 HTTP " + r.status);
-    const initial = initialResponse(await r.text());
+    const html = await r.text();
+    const initial = initialResponse(html);
     if (initial?.videoDetails?.videoId === id) {
       response = {
         ...initial,
+        clientVersion: html.match(
+          /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([\d.]+)"/,
+        )?.[1],
         resources: response?.resources,
         currentSrc: response?.currentSrc,
       };
@@ -299,6 +367,8 @@ export async function youtube(id, tabId) {
   if (response?.playabilityStatus?.reason)
     throw Error("YouTube · " + response.playabilityStatus.reason);
   if (response?.streamingData?.serverAbrStreamingUrl)
-    throw Error("YouTube 仅提供 SABR 分段播放，未找到可用的完整媒体地址");
+    throw Error(
+      "YouTube 返回了 SABR 地址，但缺少可配对的轨道或播放配置，请在正片播放后重试",
+    );
   throw Error("YouTube 未提供可直接下载的音视频地址，请播放正片后重试");
 }

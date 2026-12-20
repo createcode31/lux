@@ -216,6 +216,64 @@ const dir = process.cwd() + "/dist",
     ]).toString();
     assert.match(tracks, /video/);
     assert.match(tracks, /audio/);
+    await l.getByText("删除").click();
+    await l.locator("#list article").waitFor({ state: "detached" });
+    const { player, packet } = await import("./sabr-fixture.js");
+    const sabrInfo = player(ytID);
+    const { readFileSync } = require("node:fs");
+    const files = [readFileSync(videoFile), readFileSync(audioFile)];
+    let requests = 0;
+    await ctx.route(
+      "https://fixture.googlevideo.com/videoplayback?sabr=1**",
+      (route) => {
+        if (route.request().method() === "OPTIONS")
+          return route.fulfill({
+            status: 204,
+            headers: {
+              "Access-Control-Allow-Origin": "*",
+              "Access-Control-Allow-Methods": "POST",
+              "Access-Control-Allow-Headers": "content-type",
+            },
+          });
+        if (route.request().method() !== "POST" || ++requests > 2)
+          return route.abort();
+        return route.fulfill({
+          contentType: "application/vnd.yt-ump",
+          body: packet(sabrInfo, files, requests),
+          headers: { "Access-Control-Allow-Origin": "*" },
+        });
+      },
+    );
+    await site.evaluate((info) => {
+      document.getElementById("movie_player").getPlayerResponse = () => info;
+    }, sabrInfo);
+    await paste(ytURL);
+    const quality = l.locator("#choices article").filter({ hasText: "SABR" });
+    await quality.nth(1).waitFor();
+    await quality.filter({ hasText: "720p" }).locator("button").click();
+    await l.locator("#list article").waitFor();
+    assert.equal(requests, 2);
+    const [sabrExport] = await Promise.all([
+      l.waitForEvent("download"),
+      l.getByText("导出").click(),
+    ]);
+    const probe = JSON.parse(
+      execFileSync("ffprobe", [
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,duration",
+        "-of",
+        "json",
+        await sabrExport.path(),
+      ]),
+    );
+    assert.deepEqual(probe.streams.map((s) => s.codec_type).sort(), [
+      "audio",
+      "video",
+    ]);
+    for (const track of probe.streams)
+      assert(Math.abs(Number(track.duration) - 4) < 0.1);
   } catch (error) {
     for (const page of ctx.pages())
       console.error(

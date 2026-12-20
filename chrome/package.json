@@ -4,6 +4,7 @@
   "dependencies": {
     "@ffmpeg/core": "0.12.10",
     "esbuild": "0.25.12",
+    "googlevideo": "5.2.0",
     "m3u8-parser": "7.2.0"
   },
   "devDependencies": {
